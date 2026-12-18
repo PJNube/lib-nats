@@ -41,6 +41,7 @@ type NewOpts struct {
 	Timeout              time.Duration
 	RetryOnFailedConnect bool
 	MaxReconnects        int
+	RetryOnAuthError     bool // Keep reconnecting when the server refuses the login; by default the same refusal twice closes the connection for good
 	ReconnectWait        time.Duration
 	EnableJetStream      bool
 	NoEcho               bool        // Do not deliver this connection's own publishes back to its subscriptions
@@ -50,6 +51,7 @@ type NewOpts struct {
 	CredsFile            string      // For NATS credentials file
 	UserJWT              string      // In-memory decentralised auth: the user JWT ...
 	NKeySeed             string      // ... and the NKey seed that signs the server nonce. Both required; used when CredsFile is empty.
+	NKeySeedFile         string      // For NKey authentication without a JWT: path of the seed file, read at each login
 	TLSConfig            *tls.Config // For TLS authentication
 }
 
@@ -170,6 +172,18 @@ func (n *Client) AddConnection(opts *NewOpts, optionalUUID ...string) (*Connecti
 		natsOptions = append(natsOptions, nats.UserCredentials(opts.CredsFile))
 	} else if opts.UserJWT != "" && opts.NKeySeed != "" {
 		natsOptions = append(natsOptions, nats.UserJWTAndSeed(opts.UserJWT, opts.NKeySeed))
+	}
+
+	if opts.NKeySeedFile != "" {
+		nkey, err := nats.NkeyOptionFromSeed(opts.NKeySeedFile)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read NKey seed: %w", err)
+		}
+		natsOptions = append(natsOptions, nkey)
+	}
+
+	if opts.RetryOnAuthError {
+		natsOptions = append(natsOptions, nats.IgnoreAuthErrorAbort())
 	}
 
 	if opts.TLSConfig != nil {
